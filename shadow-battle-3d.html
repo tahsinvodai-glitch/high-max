@@ -324,6 +324,15 @@
 .stg-kbd td:first-child{font-weight:800;color:#ffc928;width:150px}
 @media (max-width:760px){.stg-left{width:132px}.stg-menu{font-size:11px;padding:9px 8px}.stg-sens-wrap{flex-direction:column}.stg-preview{flex:none;width:100%}.stg-preview img,.stg-preview-emoji{height:170px}.stg-row label{flex-basis:110px}}
 
+
+/* ---------- rotate-phone prompt — Free Fire style landscape (mobile portrait fallback) ---------- */
+#sb-rotate{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(5,8,20,.88);text-align:center;padding:20px;pointer-events:none}
+#sb-rotate .sb-rot-phone{font-size:64px;line-height:1;animation:sb-rot 1.6s ease-in-out infinite}
+@keyframes sb-rot{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
+#sb-rotate .sb-rot-title{font-size:clamp(20px,5vw,28px);font-weight:900;color:#ffc928;text-shadow:0 2px 8px #000}
+#sb-rotate .sb-rot-sub{font-size:clamp(14px,3.6vw,18px);font-weight:700;color:#fff;text-shadow:0 1px 4px #000;line-height:1.5}
+#sb-rotate .sb-rot-btn{pointer-events:auto;margin-top:6px;padding:12px 26px;border:none;border-radius:12px;background:linear-gradient(180deg,#ffe95e,#ffb300 55%,#ff8a00);color:#241233;font-weight:900;font-size:17px;box-shadow:0 4px 0 #a35c00;cursor:pointer}
+
 </style>
 </head>
 <body>
@@ -357,6 +366,74 @@
     <div class="sb-skip">Tap anywhere to skip</div>
   </div>
 </div>
+<!-- Rotate-phone prompt — shows on touch devices held in portrait (Free Fire is landscape) -->
+<div id="sb-rotate" style="display:none">
+  <div class="sb-rot-phone">&#128241;</div>
+  <div class="sb-rot-title">&#2475;&#2507;&#2472;&#2463;&#2494; &#2438;&#2524;&#2494;&#2438;&#2524;&#2495; &#2453;&#2480;&#2507;</div>
+  <div class="sb-rot-sub">&#128241; &#2475;&#2507;&#2472;&#2463;&#2494; &#2438;&#2524;&#2494;&#2438;&#2524;&#2495; &#2453;&#2480;&#2507; — Free Fire-&#2447;&#2480; &#2476;&#2468;&#2507; &#2482;&#2509;&#2479;&#2494;&#2472;&#2509;&#2465;&#2488;&#2509;&#2453;&#2503;&#2474;&#2503; &#2454;&#2503;&#2482;&#2507;<br><span style="opacity:.75">Rotate your phone sideways to play in landscape like Free Fire</span></div>
+  <button class="sb-rot-btn" onclick="window.sbDismissRotate&&window.sbDismissRotate()">&#9654; Continue anyway</button>
+</div>
+
+<script>
+/* ===== LANDSCAPE — Free Fire style: full-screen landscape on mobile =====
+   sbGoLandscape(): best-effort fullscreen + orientation lock, called from
+   user gestures (loading tap, login taps, START, drop confirm). Never throws;
+   on desktop or unsupported browsers it is a silent no-op.
+   The rotate prompt (#sb-rotate) shows on touch devices held in portrait
+   when the lock did not engage; "Continue anyway" dismisses it for the
+   session. Lock is per-document: it releases on navigation/unload, and the
+   next page re-locks on its own first gesture. We never re-force after the
+   user rotates back to portrait by hand. */
+(function(){
+  var dismissed=false;
+  try{dismissed=sessionStorage.getItem('sbRotateDismissed')==='1';}catch(e){}
+  function isTouch(){try{return ('ontouchstart' in window)||navigator.maxTouchPoints>0;}catch(e){return false;}}
+  function isPortrait(){try{return window.innerHeight>window.innerWidth;}catch(e){return false;}}
+  function sbUpdateRotateOverlay(){
+    var ov=document.getElementById('sb-rotate');
+    if(!ov)return;
+    var show=!dismissed&&isTouch()&&isPortrait();
+    ov.style.display=show?'flex':'none';
+  }
+  function sbGoLandscape(){
+    if(isTouch()){
+      try{
+        var de=document.documentElement;
+        if(de&&de.requestFullscreen&&!document.fullscreenElement){
+          var p=de.requestFullscreen();
+          if(p&&p.catch)p.catch(function(){});
+        }else if(de&&de.webkitRequestFullscreen&&!document.webkitFullscreenElement){
+          try{de.webkitRequestFullscreen();}catch(e){}
+        }
+      }catch(e){}
+      try{
+        if(screen.orientation&&screen.orientation.lock){
+          var r=screen.orientation.lock('landscape');
+          if(r&&r.catch)r.catch(function(){try{var r2=screen.orientation.lock('landscape-primary');if(r2&&r2.catch)r2.catch(function(){});}catch(e2){}});
+        }
+      }catch(e){}
+    }
+    sbUpdateRotateOverlay();
+  }
+  function sbDismissRotate(){
+    dismissed=true;
+    try{sessionStorage.setItem('sbRotateDismissed','1');}catch(e){}
+    sbUpdateRotateOverlay();
+  }
+  window.sbGoLandscape=sbGoLandscape;
+  window.sbUpdateRotateOverlay=sbUpdateRotateOverlay;
+  window.sbDismissRotate=sbDismissRotate;
+  window.addEventListener('resize',sbUpdateRotateOverlay);
+  window.addEventListener('orientationchange',function(){setTimeout(sbUpdateRotateOverlay,250);});
+  try{if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener('change',sbUpdateRotateOverlay);}catch(e){}
+  function armOnce(){sbGoLandscape();document.removeEventListener('pointerdown',armOnce);document.removeEventListener('touchstart',armOnce);}
+  document.addEventListener('pointerdown',armOnce);
+  document.addEventListener('touchstart',armOnce,{passive:true});
+  document.addEventListener('pagehide',function(){try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock();}catch(e){}});
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',sbUpdateRotateOverlay);}else{sbUpdateRotateOverlay();}
+})();
+</script>
+
 <script>
 /* HIGH MAX loading screen — staged progress ~3.4s, tap to skip.
    ?loading=0 skips instantly, ?loading=hold parks at 62% (screenshot debug). */
@@ -372,6 +449,7 @@
   function tipFor(p){var t=TIPS[0][1];for(var i=0;i<TIPS.length;i++){if(p>=TIPS[i][0])t=TIPS[i][1];}return t;}
   function render(){fill.style.width=pct+'%';pctEl.textContent=pct+'%';tipEl.textContent=tipFor(pct);if(window.__LOADING)window.__LOADING.pct=pct;}
   function finish(){if(done)return;done=true;if(timer)clearInterval(timer);pct=100;render();
+    if(window.sbGoLandscape)window.sbGoLandscape();
     ov.classList.add('done');
     setTimeout(function(){if(ov.parentNode)ov.parentNode.removeChild(ov);},550);
     if(window.__LOADING)window.__LOADING.done=true;}
@@ -7790,6 +7868,7 @@ function selectChar(key){
 
 // ---------------- flow: lobby -> drop -> plane -> para -> playing -> end ----------------
 function startGame(){
+  if(window.sbGoLandscape)window.sbGoLandscape();
   setShowcaseVisible(false);
   $('lobby').classList.add('hidden');
   $('drop').classList.remove('hidden');
@@ -7806,6 +7885,7 @@ function cancelDrop(){
 }
 let plane=null, canopy=null;
 function confirmDrop(){
+  if(window.sbGoLandscape)window.sbGoLandscape();
   if(!S.drop) return;
   $('drop').classList.add('hidden');
   $('hud').classList.remove('hidden');
