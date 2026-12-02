@@ -70,6 +70,8 @@
   .icon-btn{pointer-events:auto;background:rgba(8,4,24,.75);border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:12px;
     width:38px;height:38px;font-size:19px;cursor:pointer}
   .icon-btn:active{background:rgba(155,77,255,.5)}
+  .icon-btn.wide{width:auto;padding:0 9px;font-size:15px;font-weight:800;white-space:nowrap}
+  .icon-btn.on{border-color:#ffc928;color:#ffc928;box-shadow:0 0 10px rgba(255,201,40,.45)}
   /* weapon card (top-right, FF style) */
   .weap-card{background:linear-gradient(180deg,rgba(10,10,26,.9),rgba(8,4,24,.85));border:1px solid rgba(255,255,255,.4);
     border-radius:12px;padding:10px 14px;width:280px;max-width:32vw;box-shadow:0 4px 18px rgba(0,0,0,.5)}
@@ -464,6 +466,7 @@
         <div class="stat-chip">👤 <span id="aliveCt">25</span></div>
         <div class="stat-chip kills">💀 <span id="killCt">0</span></div>
         <button class="icon-btn" id="gearBtn" title="Settings">⚙️</button>
+        <button class="icon-btn wide" id="gyroBtn" title="Gyroscope: OFF — tap to change">📱 <span>OFF</span></button>
       </div>
       <div class="weap-card">
         <div class="wc-top">
@@ -4883,7 +4886,7 @@ function renderMatchLobbyRank(){
 
 /* ================= SETTINGS — FF-style settings screen ================= */
 /* Shared settings store (lobby + match read the same localStorage key). */
-const SETTINGS_DEFAULTS={sens:{general:180,redDot:165,scope2x:145,scope4x:145,sniper:160,freeCam:140},controls:{joySize:100,fireSize:100,layout:'right',showFps:false},display:{quality:'high',brightness:100},sound:{music:60,sfx:80,muted:false},pickup:{ammo:true,medkit:true,armor:true,weapon:true},vibration:{on:true,strength:70},notif:{zone:true,killfeed:true,events:true,chat:true},account:{name:'',lang:'en'}};
+const SETTINGS_DEFAULTS={sens:{general:180,redDot:165,scope2x:145,scope4x:145,sniper:160,freeCam:140},gyro:{mode:'off',sens:100,invertX:false,invertY:false},controls:{joySize:100,fireSize:100,layout:'right',showFps:false},display:{quality:'high',brightness:100},sound:{music:60,sfx:80,muted:false},pickup:{ammo:true,medkit:true,armor:true,weapon:true},vibration:{on:true,strength:70},notif:{zone:true,killfeed:true,events:true,chat:true},account:{name:'',lang:'en'}};
 const SETTINGS_KEY='shadowbattle_settings';
 function stgMerge(d,s){var o={};for(var k in d){if(d[k]&&typeof d[k]==='object'){o[k]=stgMerge(d[k],(s&&s[k])||{});}else{o[k]=(s&&s[k]!==undefined)?s[k]:d[k];}}return o;}
 var SET=(function(){try{var s=JSON.parse(localStorage.getItem(SETTINGS_KEY)||'null');if(s&&typeof s==='object')return stgMerge(SETTINGS_DEFAULTS,s);}catch(e){}return JSON.parse(JSON.stringify(SETTINGS_DEFAULTS));})();
@@ -4940,13 +4943,121 @@ function stgBuildSens(){
       var ps=document.getElementById('stgPreset');if(ps)ps.value='custom';
     }));
   });
+  stgBuildGyro();
 }
+/* ================= GYROSCOPE — tilt to aim (Free Fire style) ================= */
+/* Settings-side helpers (shared lobby + match). The camera engine lives only
+   in the match file; the lobby only stores the setting + sensor status. */
+function gyroModeLabel(m){m=m||(SET.gyro&&SET.gyro.mode)||'off';return m==='always'?'ALWAYS ON':m==='scope'?'SCOPE ONLY':'OFF';}
+function gyroMode(){return (SET.gyro&&SET.gyro.mode)||'off';}
+var GYRO={supported:false,granted:false,lastLr:null,lastFb:null};
+function gyroNeedsPermission(){
+  return typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'&&!GYRO.granted;
+}
+function gyroStatusText(){
+  if(typeof DeviceOrientationEvent==='undefined')return 'Gyroscope: not supported on this device — tilt aiming needs a phone with a motion sensor';
+  if(gyroMode()!=='off'&&gyroNeedsPermission())
+    return 'Gyroscope: '+gyroModeLabel()+' — sensor permission needed (tap “Allow motion sensor” below)';
+  if(!GYRO.supported&&gyroMode()==='off')return 'Gyroscope: OFF — pick a mode to aim by tilting your phone';
+  if(!GYRO.supported)return 'Gyroscope: '+gyroModeLabel()+' — tilt your phone to aim (waiting for the sensor…)';
+  return 'Gyroscope: '+gyroModeLabel()+' — tilt your phone to aim';
+}
+function gyroRefreshStatus(){
+  var el=document.getElementById('stgGyroStatus');if(el)el.textContent=gyroStatusText();
+}
+/* iOS 13+ needs requestPermission() from a user tap. Android/Chrome: no prompt. */
+function gyroEnsurePermission(cb){
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
+      if(GYRO.granted){cb(true);return;}
+      var p=DeviceOrientationEvent.requestPermission();
+      if(p&&p.then){p.then(function(r){GYRO.granted=(r==='granted');cb(GYRO.granted);}).catch(function(){cb(false);});return;}
+    }
+  }catch(e){}
+  cb(true);
+}
+function gyroSetMode(mode,fromUser){
+  if(mode==='off'){SET.gyro.mode='off';saveSettings();gyroUpdateHud();gyroRefreshStatus();return;}
+  function apply(){
+    SET.gyro.mode=mode;saveSettings();gyroUpdateHud();gyroRefreshStatus();
+    try{stgBuildSens();}catch(e){}
+    if(fromUser&&typeof toast==='function')toast('📱 Gyroscope '+gyroModeLabel(mode)+' — tilt your phone to aim');
+  }
+  if(fromUser){
+    gyroEnsurePermission(function(ok){
+      if(ok){apply();}
+      else{SET.gyro.mode='off';saveSettings();gyroUpdateHud();gyroRefreshStatus();
+        try{stgBuildSens();}catch(e){}
+        if(typeof toast==='function')toast('⚠️ Gyroscope permission denied — gyro stays OFF');}
+    });
+  }else apply();
+}
+function gyroCycle(){
+  /* mode already on but sensor permission still pending: the tap grants
+     permission instead of switching the mode off. */
+  if(gyroMode()!=='off'&&gyroNeedsPermission()){
+    gyroEnsurePermission(function(ok){
+      gyroRefreshStatus();gyroUpdateHud();
+      if(ok&&typeof toast==='function')toast('📱 Gyroscope '+gyroModeLabel()+' — tilt your phone to aim');
+      else if(!ok&&typeof toast==='function')toast('⚠️ Gyroscope permission denied — gyro stays OFF');
+    });
+    return;
+  }
+  var n=gyroMode()==='off'?'scope':gyroMode()==='scope'?'always':'off';gyroSetMode(n,true);
+}
+function gyroUpdateHud(){
+  var b=document.getElementById('gyroBtn');if(!b)return;
+  var m=gyroMode();
+  b.classList.toggle('on',m!=='off');
+  if(m!=='off'&&gyroNeedsPermission()){
+    b.title='Gyroscope: tap to allow the sensor';
+    var s0=b.querySelector('span');if(s0)s0.textContent='ALLOW';
+    return;
+  }
+  b.title='Gyroscope: '+gyroModeLabel(m)+' — tap to change';
+  var s=b.querySelector('span');if(s)s.textContent=m==='always'?'GYRO':m==='scope'?'SCOPE':'OFF';
+}
+/* sensor presence probe: a real deviceorientation event marks the sensor
+   supported, and gives a live gamma/beta readout while Settings is open. */
+window.addEventListener('deviceorientation',function(e){
+  if(e==null)return;
+  if(e.gamma==null&&e.beta==null)return;
+  GYRO.supported=true;
+  var ov=document.getElementById('stgOverlay');
+  var st=document.getElementById('stgGyroStatus');
+  if(st&&ov&&!ov.classList.contains('hidden')){
+    st.textContent=gyroStatusText()+'  •  γ '+Math.round(e.gamma)+'°  β '+Math.round(e.beta)+'°';
+  }
+});
+function stgBuildGyro(){
+  var box=document.getElementById('stgSensRows');if(!box)return;
+  var h=stgEl('h3',null,'📱 GYROSCOPE — tilt to aim');h.style.margin='16px 0 4px';box.appendChild(h);
+  box.appendChild(stgSelectRow('Gyroscope mode',[['off','OFF'],['scope','SCOPE ONLY'],['always','ALWAYS ON']],gyroMode(),function(v){gyroSetMode(v,true);}));
+  box.appendChild(stgSliderRow('Gyro sensitivity',SET.gyro.sens,1,200,1,function(v){SET.gyro.sens=v;saveSettings();}));
+  box.appendChild(stgToggleRow('Invert X',!!SET.gyro.invertX,function(v){SET.gyro.invertX=v;saveSettings();},'tilt left = aim right'));
+  box.appendChild(stgToggleRow('Invert Y',!!SET.gyro.invertY,function(v){SET.gyro.invertY=v;saveSettings();},'tilt forward = aim up'));
+  var st=stgEl('div','stg-note',gyroStatusText());st.id='stgGyroStatus';st.style.marginTop='8px';box.appendChild(st);
+  if(gyroNeedsPermission()){
+    var ab=stgEl('button','stg-btn','📱 Allow motion sensor');ab.style.marginTop='10px';
+    ab.addEventListener('click',function(){
+      gyroEnsurePermission(function(ok){
+        if(ok&&typeof toast==='function')toast('📱 Gyroscope sensor allowed — tilt your phone to aim');
+        else if(!ok&&typeof toast==='function')toast('⚠️ Gyroscope permission denied — tap Allow again after changing the browser setting');
+        try{stgBuildSens();}catch(e){} gyroUpdateHud(); gyroRefreshStatus();
+      });
+    });
+    box.appendChild(ab);
+  }
+  var n=stgEl('div','stg-note','OFF = drag to look (as before). SCOPE ONLY = tilt aims only while scoped (2X/4X). ALWAYS ON = tilt always aims. Works on phones with a motion sensor; this site is HTTPS, which the sensor needs.');n.style.marginTop='8px';box.appendChild(n);
+}
+
 function stgBuildControls(){
   var box=document.getElementById('stgControlsRows');if(!box)return;box.innerHTML='';
   box.appendChild(stgSliderRow('Joystick size',SET.controls.joySize,50,150,5,function(v){SET.controls.joySize=v;saveSettings();applySettings();}));
   box.appendChild(stgSliderRow('Fire button size',SET.controls.fireSize,50,150,5,function(v){SET.controls.fireSize=v;saveSettings();applySettings();}));
   box.appendChild(stgSelectRow('Button layout',[['right','Right-handed (default)'],['left','Left-handed']],SET.controls.layout,function(v){SET.controls.layout=v;saveSettings();applySettings();}));
   box.appendChild(stgToggleRow('Show FPS',SET.controls.showFps,function(v){SET.controls.showFps=v;saveSettings();applySettings();}));
+  var gn=stgEl('div','stg-note','📱 Gyroscope: tilt your phone to aim — set the mode in the SENSITIVITY tab (OFF / SCOPE ONLY / ALWAYS ON).');gn.style.marginTop='10px';box.appendChild(gn);
   var b=stgEl('button','stg-btn ghost','Reset controls');b.style.marginTop='12px';
   b.addEventListener('click',function(){SET.controls=JSON.parse(JSON.stringify(SETTINGS_DEFAULTS.controls));saveSettings();stgBuildControls();applySettings();});
   box.appendChild(b);
@@ -5011,7 +5122,7 @@ function stgBuildAll(){
   document.getElementById('stgOverlay').addEventListener('click',function(e){if(e.target===this)closeSettings();});
   document.getElementById('stgPreset').addEventListener('change',function(){
     if(this.value!=='default')return;
-    SET.sens=JSON.parse(JSON.stringify(SETTINGS_DEFAULTS.sens));saveSettings();stgBuildSens();applySettings();
+    SET.sens=JSON.parse(JSON.stringify(SETTINGS_DEFAULTS.sens));SET.gyro.sens=SETTINGS_DEFAULTS.gyro.sens;saveSettings();stgBuildSens();applySettings();
     if(typeof toast==='function')toast('Sensitivity reset to DEFAULT');
   });
   document.getElementById('stgTraining').addEventListener('click',function(){stgTraining();});
@@ -5066,6 +5177,7 @@ function applySettings(){
       if(pb){pb.style.right='';pb.style.left='';}
     }
     var fps=document.getElementById('fps');if(fps)fps.style.display=SET.controls.showFps?'block':'none';
+    gyroUpdateHud();
     if(typeof renderer!=='undefined'&&renderer){
       renderer.setPixelRatio(SET.display.quality==='low'?1:SET.display.quality==='medium'?1.25:Math.min(window.devicePixelRatio||1,1.5));
       if(renderer.domElement)renderer.domElement.style.filter='brightness('+(SET.display.brightness/100)+')';
@@ -5113,7 +5225,7 @@ function stgFillInfo(){
   function ls(k,d){try{return localStorage.getItem(k)||d;}catch(e){return d;}}
   var ch=ls('shadowbattle_char','shadowx'),pt=ls('shadowbattle_pet','—'),mp=ls('highmax_map','bermuda');
   var _rk2=loadRank(),_rt2=rankTierFor(_rk2.points);
-  var rows=[['Version','SHADOW BATTLE v2.4 • HIGH MAX'],['Player',prof.name||'Guest'],['Rank',_rt2.name+' • '+_rk2.points.toLocaleString()+' pts'],['Character',ch.toUpperCase()],['Pet',pt],['Map',mp.charAt(0).toUpperCase()+mp.slice(1)],['Sensitivity','General '+SET.sens.general+' • Red Dot '+SET.sens.redDot+' • 2x '+SET.sens.scope2x]];
+  var rows=[['Version','SHADOW BATTLE v2.4 • HIGH MAX'],['Player',prof.name||'Guest'],['Rank',_rt2.name+' • '+_rk2.points.toLocaleString()+' pts'],['Character',ch.toUpperCase()],['Pet',pt],['Map',mp.charAt(0).toUpperCase()+mp.slice(1)],['Sensitivity','General '+SET.sens.general+' • Red Dot '+SET.sens.redDot+' • 2x '+SET.sens.scope2x],['Gyroscope',gyroModeLabel()+' • sens '+SET.gyro.sens]];
   var h='<table class="stg-kbd">';
   rows.forEach(function(r){h+='<tr><td>'+r[0]+'</td><td>'+r[1]+'</td></tr>';});
   h+='</table><p class="stg-note" style="margin-top:12px">How to play: drop at a POI, loot guns &amp; medkits, stay inside the Safe Zone, be the last one standing — BOOYAH!</p>';
@@ -7078,6 +7190,56 @@ renderer.domElement.addEventListener('touchstart',e=>{
     if(t.clientX>innerWidth*0.4&&lookTouch===null){lookTouch=t.identifier;lookLast={x:t.clientX,y:t.clientY};}
   }
 },{passive:true});
+/* ================= GYROSCOPE — camera engine (match only) ================= */
+/* DeviceOrientationEvent: gamma = left/right tilt, beta = forward/back tilt.
+   The phone is held in landscape, so screen.orientation.angle remaps the
+   axes (standard mapping: portrait gamma/beta, landscape beta/gamma). */
+function gyroAxes(e){
+  var o=0;try{o=(screen.orientation&&screen.orientation.angle)||window.orientation||0;}catch(_){}
+  var g=e.gamma||0,b=e.beta||0,lr,fb;
+  if(o===90){lr=b;fb=-g;}
+  else if(o===270||o===-90){lr=-b;fb=g;}
+  else if(o===180){lr=-g;fb=-b;}
+  else{lr=g;fb=b;}
+  return {lr:lr,fb:fb};
+}
+function gyroActive(){
+  if(gyroMode()==='off')return false;
+  if(gyroMode()==='scope'&&!S.scoped)return false;
+  return true;
+}
+function gyroOnOrientation(e){
+  if(e==null)return;
+  if(e.gamma==null&&e.beta==null)return; // desktop / no sensor
+  GYRO.supported=true;
+  var ax=gyroAxes(e);
+  /* only steer while actually playing — never in menus/lobby/pause,
+     never while a touch-drag or mouse-look is steering; keep the baseline
+     fresh in all those cases so there is no jump when gyro resumes. */
+  if(typeof S==='undefined'||S.mode!=='playing'||S.paused){GYRO.lastLr=ax.lr;GYRO.lastFb=ax.fb;return;}
+  if(lookTouch!==null||S.pointerLocked){GYRO.lastLr=ax.lr;GYRO.lastFb=ax.fb;return;}
+  if(!gyroActive()){GYRO.lastLr=ax.lr;GYRO.lastFb=ax.fb;return;}
+  if(GYRO.lastLr===null){GYRO.lastLr=ax.lr;GYRO.lastFb=ax.fb;return;}
+  var dLr=ax.lr-GYRO.lastLr, dFb=ax.fb-GYRO.lastFb;
+  GYRO.lastLr=ax.lr;GYRO.lastFb=ax.fb;
+  if(Math.abs(dLr)>12||Math.abs(dFb)>12)return; // sensor jump / phone picked up
+  /* 1° of tilt ≈ 1° of view at gyro sens 100 — scaled by General sensitivity
+     and the scope sensitivity, exactly like drag/mouse look. */
+  var k=(Math.PI/180)*(SET.gyro.sens/100)*lookSens();
+  var ix=SET.gyro.invertX?-1:1, iy=SET.gyro.invertY?-1:1;
+  S.yaw-=dLr*k*ix;
+  S.pitch=clamp(S.pitch-dFb*k*iy,-0.55,0.6);
+}
+window.addEventListener('deviceorientation',gyroOnOrientation);
+/* debug / verification hooks */
+window.__SBGyro={
+  state:function(){return {mode:gyroMode(),sens:SET.gyro.sens,supported:GYRO.supported,granted:GYRO.granted,active:gyroActive(),yaw:+S.yaw.toFixed(4),pitch:+S.pitch.toFixed(4),scoped:S.scoped};},
+  setMode:function(m){gyroSetMode(m,false);},
+  cycle:gyroCycle,
+  simulate:function(g,b){gyroOnOrientation({gamma:g,beta:b,alpha:0});}
+};
+gyroUpdateHud();
+
 // action buttons: pointer events work for mouse + touch
 function holdBtn(el,down,up){
   el.addEventListener('pointerdown',e=>{e.preventDefault();down();});
@@ -7094,6 +7256,7 @@ $('backpackBtn').addEventListener('click',()=>openInv());
 $('boxBtn').addEventListener('click',()=>openInv());
 $('medkitBtn').addEventListener('click',()=>doHeal());
 $('gearBtn').addEventListener('click',()=>{if(S.mode==='playing'){pauseGame();openSettings();}});
+$('gyroBtn').addEventListener('click',()=>{gyroCycle();});
 $('skillDash').addEventListener('click',()=>doDash());
 $('skillHeal').addEventListener('click',()=>doHeal());
 $('skillScope').addEventListener('click',()=>toggleScope());
