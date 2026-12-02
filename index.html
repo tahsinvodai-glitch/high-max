@@ -404,13 +404,6 @@ html,body{width:100%;height:100%;overflow:hidden;background:#070d1a;font-family:
 @media (max-width:760px){.stg-left{width:132px}.stg-menu{font-size:11px;padding:9px 8px}.stg-sens-wrap{flex-direction:column}.stg-preview{flex:none;width:100%}.stg-preview img,.stg-preview-emoji{height:170px}.stg-row label{flex-basis:110px}}
 
 
-/* ---------- rotate-phone prompt — Free Fire style landscape (mobile portrait fallback) ---------- */
-#sb-rotate{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(5,8,20,.88);text-align:center;padding:20px;pointer-events:none}
-#sb-rotate .sb-rot-phone{font-size:64px;line-height:1;animation:sb-rot 1.6s ease-in-out infinite}
-@keyframes sb-rot{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
-#sb-rotate .sb-rot-title{font-size:clamp(20px,5vw,28px);font-weight:900;color:#ffc928;text-shadow:0 2px 8px #000}
-#sb-rotate .sb-rot-sub{font-size:clamp(14px,3.6vw,18px);font-weight:700;color:#fff;text-shadow:0 1px 4px #000;line-height:1.5}
-#sb-rotate .sb-rot-btn{pointer-events:auto;margin-top:6px;padding:12px 26px;border:none;border-radius:12px;background:linear-gradient(180deg,#ffe95e,#ffb300 55%,#ff8a00);color:#241233;font-weight:900;font-size:17px;box-shadow:0 4px 0 #a35c00;cursor:pointer}
 
 </style>
 </head>
@@ -445,35 +438,17 @@ html,body{width:100%;height:100%;overflow:hidden;background:#070d1a;font-family:
     <div class="sb-skip">Tap anywhere to skip</div>
   </div>
 </div>
-<!-- Rotate-phone prompt — shows on touch devices held in portrait (Free Fire is landscape) -->
-<div id="sb-rotate" style="display:none">
-  <div class="sb-rot-phone">&#128241;</div>
-  <div class="sb-rot-title">&#2475;&#2507;&#2472;&#2463;&#2494; &#2438;&#2524;&#2494;&#2438;&#2524;&#2495; &#2453;&#2480;&#2507;</div>
-  <div class="sb-rot-sub">&#128241; &#2475;&#2507;&#2472;&#2463;&#2494; &#2438;&#2524;&#2494;&#2438;&#2524;&#2495; &#2453;&#2480;&#2507; — Free Fire-&#2447;&#2480; &#2476;&#2468;&#2507; &#2482;&#2509;&#2479;&#2494;&#2472;&#2509;&#2465;&#2488;&#2509;&#2453;&#2503;&#2474;&#2503; &#2454;&#2503;&#2482;&#2507;<br><span style="opacity:.75">Rotate your phone sideways to play in landscape like Free Fire</span></div>
-  <button class="sb-rot-btn" onclick="window.sbDismissRotate&&window.sbDismissRotate()">&#9654; Continue anyway</button>
-</div>
 
 <script>
 /* ===== LANDSCAPE — Free Fire style: full-screen landscape on mobile =====
    sbGoLandscape(): best-effort fullscreen + orientation lock, called from
    user gestures (loading tap, login taps, START, drop confirm). Never throws;
-   on desktop or unsupported browsers it is a silent no-op.
-   The rotate prompt (#sb-rotate) shows on touch devices held in portrait
-   when the lock did not engage; "Continue anyway" dismisses it for the
-   session. Lock is per-document: it releases on navigation/unload, and the
-   next page re-locks on its own first gesture. We never re-force after the
-   user rotates back to portrait by hand. */
+   on desktop or unsupported browsers it is a silent no-op. No rotate prompt:
+   the screen simply stays landscape via the lock. Lock is per-document: it
+   releases on navigation/unload, and the next page re-locks on its own first
+   gesture. We never re-force after the user rotates back to portrait by hand. */
 (function(){
-  var dismissed=false;
-  try{dismissed=sessionStorage.getItem('sbRotateDismissed')==='1';}catch(e){}
   function isTouch(){try{return ('ontouchstart' in window)||navigator.maxTouchPoints>0;}catch(e){return false;}}
-  function isPortrait(){try{return window.innerHeight>window.innerWidth;}catch(e){return false;}}
-  function sbUpdateRotateOverlay(){
-    var ov=document.getElementById('sb-rotate');
-    if(!ov)return;
-    var show=!dismissed&&isTouch()&&isPortrait();
-    ov.style.display=show?'flex':'none';
-  }
   function sbGoLandscape(){
     if(isTouch()){
       try{
@@ -492,24 +467,12 @@ html,body{width:100%;height:100%;overflow:hidden;background:#070d1a;font-family:
         }
       }catch(e){}
     }
-    sbUpdateRotateOverlay();
-  }
-  function sbDismissRotate(){
-    dismissed=true;
-    try{sessionStorage.setItem('sbRotateDismissed','1');}catch(e){}
-    sbUpdateRotateOverlay();
   }
   window.sbGoLandscape=sbGoLandscape;
-  window.sbUpdateRotateOverlay=sbUpdateRotateOverlay;
-  window.sbDismissRotate=sbDismissRotate;
-  window.addEventListener('resize',sbUpdateRotateOverlay);
-  window.addEventListener('orientationchange',function(){setTimeout(sbUpdateRotateOverlay,250);});
-  try{if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener('change',sbUpdateRotateOverlay);}catch(e){}
   function armOnce(){sbGoLandscape();document.removeEventListener('pointerdown',armOnce);document.removeEventListener('touchstart',armOnce);}
   document.addEventListener('pointerdown',armOnce);
   document.addEventListener('touchstart',armOnce,{passive:true});
   document.addEventListener('pagehide',function(){try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock();}catch(e){}});
-  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',sbUpdateRotateOverlay);}else{sbUpdateRotateOverlay();}
 })();
 </script>
 
