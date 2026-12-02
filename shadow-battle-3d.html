@@ -325,6 +325,18 @@
 @media (max-width:760px){.stg-left{width:132px}.stg-menu{font-size:11px;padding:9px 8px}.stg-sens-wrap{flex-direction:column}.stg-preview{flex:none;width:100%}.stg-preview img,.stg-preview-emoji{height:170px}.stg-row label{flex-basis:110px}}
 
 
+/* ===== FORCE LANDSCAPE (CSS fallback) =====
+   In browsers without orientation lock (e.g. in-app WebViews) the viewport
+   stays portrait, so the landscape-designed UI overlaps. Rotate the whole
+   game 90 degrees so it reads correctly when the phone is held sideways —
+   the screen simply IS landscape. Pure media query: automatically off when
+   the viewport is landscape (real lock engaged) or on non-touch devices.
+   No text, no prompt, no button. */
+@media (orientation: portrait) and (pointer: coarse){
+  html,body{overflow:hidden;background:#0a0f1e}
+  body{width:100vh;height:100vw;position:fixed;top:50%;left:50%;
+    transform:translate(-50%,-50%) rotate(90deg);transform-origin:center center}
+}
 
 </style>
 </head>
@@ -390,6 +402,48 @@
     }
   }
   window.sbGoLandscape=sbGoLandscape;
+  /* CSS landscape fallback: in browsers without the lock API the viewport
+     stays portrait and the media query above rotates the whole game 90 deg.
+     These helpers let game code use the EFFECTIVE (rotated) viewport, so
+     CSS and JS always agree (same media query). */
+  window.sbCssRotated=function(){
+    try{return !!(window.matchMedia&&window.matchMedia('(orientation: portrait) and (pointer: coarse)').matches);}catch(e){return false;}
+  };
+  window.sbViewW=function(){return window.sbCssRotated()?window.innerHeight:window.innerWidth;};
+  window.sbViewH=function(){return window.sbCssRotated()?window.innerWidth:window.innerHeight;};
+  /* Viewport point/delta -> game-space point/delta. CSS rotate(90deg) maps
+     game (x,y) to viewport (-y,x), so the inverse is gameX=viewportY,
+     gameY=viewportWidth-viewportX. */
+  window.sbGamePoint=function(cx,cy){
+    if(!window.sbCssRotated())return {x:cx,y:cy};
+    return {x:cy,y:window.innerWidth-cx};
+  };
+  window.sbGameDelta=function(dx,dy){
+    if(!window.sbCssRotated())return {x:dx,y:dy};
+    return {x:dy,y:-dx};
+  };
+
+  /* Renderer sizing must track the EFFECTIVE viewport. The media query can
+     lag a resize event (resize fires before matchMedia updates), leaving the
+     canvas at the wrong size/aspect after an orientation flip. Re-apply
+     sizing whenever the rotation state changes, and once more shortly after
+     any resize so a stale first read self-corrects. */
+  window.sbApplyViewSize=function(){
+    try{
+      if(window.__sbRenderer&&window.__sbCamera){
+        window.__sbCamera.aspect=window.sbViewW()/window.sbViewH();
+        window.__sbCamera.updateProjectionMatrix();
+        window.__sbRenderer.setSize(window.sbViewW(),window.sbViewH());
+      }
+    }catch(e){}
+  };
+  try{
+    var _sbMQ=window.matchMedia('(orientation: portrait) and (pointer: coarse)');
+    var _sbMQFn=function(){window.sbApplyViewSize();};
+    if(_sbMQ&&_sbMQ.addEventListener){_sbMQ.addEventListener('change',_sbMQFn);}
+    else if(_sbMQ&&_sbMQ.addListener){_sbMQ.addListener(_sbMQFn);}
+  }catch(e){}
+
   function armOnce(){sbGoLandscape();document.removeEventListener('pointerdown',armOnce);document.removeEventListener('touchstart',armOnce);}
   document.addEventListener('pointerdown',armOnce);
   document.addEventListener('touchstart',armOnce,{passive:true});
@@ -406,7 +460,7 @@
   var fill=document.getElementById('sb-load-fill'),
       pctEl=document.getElementById('sb-load-pct'),
       tipEl=document.getElementById('sb-load-tip');
-  var done=false, pct=0, t0=Date.now(), timer=null;
+  var done=false, pct=0, t0=0, timer=null, started=false, finishWait=false, removeT=null;
   var _mn={bermuda:'Bermuda',purgatory:'Purgatory',alpine:'Alpine',nexterra:'NexTerra',solara:'Solara'}[(new URLSearchParams(location.search).get('map')||'bermuda').toLowerCase()]||'Bermuda';
   var TIPS=[[0,'Loading '+_mn+'...'],[22,'Loading characters...'],[45,'Loading pets...'],[65,'Loading weapons & loot...'],[82,'Loading safe zone...'],[94,'Almost ready...']];
   function tipFor(p){var t=TIPS[0][1];for(var i=0;i<TIPS.length;i++){if(p>=TIPS[i][0])t=TIPS[i][1];}return t;}
@@ -414,9 +468,23 @@
   function finish(){if(done)return;done=true;if(timer)clearInterval(timer);pct=100;render();
     if(window.sbGoLandscape)window.sbGoLandscape();
     ov.classList.add('done');
-    setTimeout(function(){if(ov.parentNode)ov.parentNode.removeChild(ov);},550);
+    removeT=setTimeout(function(){if(ov.parentNode)ov.parentNode.removeChild(ov);},550);
     if(window.__LOADING)window.__LOADING.done=true;}
   window.__LOADING={done:false,pct:0,skip:finish};
+  /* When the bar hits 100% while the 12MB page is still parsing, wait for
+     DOMContentLoaded (cap 4s) so finish() never reveals a half-parsed page. */
+  function finishWhenReady(){
+    if(done)return;
+    if(document.readyState==='loading'&&!finishWait){
+      finishWait=true;
+      var go=function(){document.removeEventListener('DOMContentLoaded',go);finish();};
+      document.addEventListener('DOMContentLoaded',go);
+      setTimeout(function(){document.removeEventListener('DOMContentLoaded',go);finish();},4000);
+      return;
+    }
+    finish();
+  }
+
   /* Gear tapped before the game script has parsed: queue Settings (pause + open) once ready. */
   document.addEventListener('click',function(e){
     var b=e.target&&e.target.closest?e.target.closest('#gearBtn'):null;
@@ -436,15 +504,46 @@
   }
   ov.addEventListener('click',finish);
   ov.addEventListener('touchstart',finish,{passive:true});
-  if(mode==='hold'){pct=62;render();window.__LOADING.hold=true;return;}
-  timer=setInterval(function(){
-    if(done){clearInterval(timer);return;}
-    var target=Math.min(100,Math.floor((Date.now()-t0)/33));
-    pct=Math.min(100,Math.max(pct,target));
-    if(pct>=100){finish();return;}
+  function startTimer(){
+    if(started||done)return;started=true;t0=Date.now();
+    timer=setInterval(function(){
+      if(done){clearInterval(timer);return;}
+      var target=Math.min(100,Math.floor((Date.now()-t0)/33));
+      pct=Math.min(100,Math.max(pct,target));
+      if(pct>=100){finishWhenReady();return;}
+      render();
+    },50);
     render();
-  },50);
-  render();
+  }
+  /* Start the countdown only after the overlay has been painted at least
+     once — otherwise the timer can finish while the 12MB page is still
+     parsing and the overlay is removed before it is ever seen. */
+  function startAfterPaint(){
+    if(started||done)return;
+    if(window.requestAnimationFrame){
+      requestAnimationFrame(function(){requestAnimationFrame(startTimer);});
+    }else{setTimeout(startTimer,60);}
+  }
+  if(mode==='hold'){
+    if(window.requestAnimationFrame){requestAnimationFrame(function(){requestAnimationFrame(function(){pct=62;render();window.__LOADING.hold=true;});});}
+    else{setTimeout(function(){pct=62;render();window.__LOADING.hold=true;},60);}
+    return;
+  }
+  /* bfcache restore: finish() removed the overlay on the previous visit, so
+     put it back and replay the loading screen on every restore. */
+  window.addEventListener('pageshow',function(e){
+    if(!e.persisted||mode==='0')return;
+    if(timer){clearInterval(timer);timer=null;}
+    if(removeT){clearTimeout(removeT);removeT=null;}
+    done=false;pct=0;started=false;finishWait=false;
+    if(window.__LOADING){window.__LOADING.done=false;window.__LOADING.pct=0;window.__LOADING.hold=false;}
+    if(!ov.parentNode&&document.body)document.body.appendChild(ov);
+    ov.classList.remove('done');
+    render();
+    if(mode==='hold'){pct=62;render();window.__LOADING.hold=true;return;}
+    startAfterPaint();
+  });
+  startAfterPaint();
 })();
 </script>
 
@@ -5286,7 +5385,7 @@ setTimeout(function(){
 const app=$('app');
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
-renderer.setSize(innerWidth,innerHeight);
+renderer.setSize(window.sbViewW(),window.sbViewH());
 if('outputColorSpace' in renderer) renderer.outputColorSpace=THREE.SRGBColorSpace; else renderer.outputEncoding=THREE.sRGBEncoding;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.0;
@@ -5306,7 +5405,8 @@ scene.fog=new THREE.Fog(MAP.fog,300,1600);
     new THREE.MeshBasicMaterial({map:skyTex,side:THREE.BackSide,fog:false}));
   scene.add(sky);
 }
-const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,0.1,2500);
+const camera=new THREE.PerspectiveCamera(62,window.sbViewW()/window.sbViewH(),0.1,2500);
+window.__sbRenderer=renderer; window.__sbCamera=camera;
 camera.position.set(0,60,120);
 scene.add(new THREE.HemisphereLight(0xbfe3ff,0x557a45,1.05));
 const sun=new THREE.DirectionalLight(0xffdf9e,1.5);
@@ -5318,7 +5418,7 @@ scene.add(sun);
 const rim=new THREE.DirectionalLight(0x9b4dff,0.15);
 rim.position.set(-200,120,-200);
 scene.add(rim);
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+addEventListener('resize',()=>{camera.aspect=window.sbViewW()/window.sbViewH();camera.updateProjectionMatrix();renderer.setSize(window.sbViewW(),window.sbViewH());setTimeout(()=>{if(window.sbApplyViewSize)window.sbApplyViewSize();},300);});
 
 // ---------------- terrain height ----------------
 function groundH(x,z){
@@ -7202,6 +7302,7 @@ let joyPointer=null;
 function joyUpdate(cx,cy){
   const r=joyEl.getBoundingClientRect();
   let dx=(cx-(r.left+r.width/2))/45, dy=(cy-(r.top+r.height/2))/45;
+  if(window.sbCssRotated&&window.sbCssRotated()){var gj=window.sbGameDelta(dx,dy);dx=gj.x;dy=gj.y;}
   const len=Math.hypot(dx,dy); if(len>1){dx/=len;dy/=len;}
   joyVec={x:dx,y:dy};
   knob.style.left=(38+dx*36)+'px';knob.style.top=(38+dy*36)+'px';
@@ -7215,8 +7316,10 @@ joyEl.addEventListener('pointercancel',e=>{if(e.pointerId===joyPointer) joyReset
 addEventListener('touchmove',e=>{
   for(const t of e.changedTouches){
     if(lookTouch===t.identifier){
-      S.yaw-=(t.clientX-lookLast.x)*0.005*lookSens()*(SET.sens.freeCam/140);
-      S.pitch=clamp(S.pitch+(t.clientY-lookLast.y)*0.005*lookSens()*(SET.sens.freeCam/140),-0.55,0.6);
+      var rdx=t.clientX-lookLast.x, rdy=t.clientY-lookLast.y;
+      if(window.sbCssRotated&&window.sbCssRotated()){var gd=window.sbGameDelta(rdx,rdy);rdx=gd.x;rdy=gd.y;}
+      S.yaw-=rdx*0.005*lookSens()*(SET.sens.freeCam/140);
+      S.pitch=clamp(S.pitch+rdy*0.005*lookSens()*(SET.sens.freeCam/140),-0.55,0.6);
       lookLast={x:t.clientX,y:t.clientY};
     }
   }
@@ -7228,7 +7331,7 @@ addEventListener('touchend',e=>{
 });
 renderer.domElement.addEventListener('touchstart',e=>{
   for(const t of e.changedTouches){
-    if(t.clientX>innerWidth*0.4&&lookTouch===null){lookTouch=t.identifier;lookLast={x:t.clientX,y:t.clientY};}
+    if(((window.sbCssRotated&&window.sbCssRotated())?t.clientY>innerHeight*0.4:t.clientX>innerWidth*0.4)&&lookTouch===null){lookTouch=t.identifier;lookLast={x:t.clientX,y:t.clientY};}
   }
 },{passive:true});
 /* ================= GYROSCOPE — camera engine (match only) ================= */
@@ -7236,7 +7339,7 @@ renderer.domElement.addEventListener('touchstart',e=>{
    The phone is held in landscape, so screen.orientation.angle remaps the
    axes (standard mapping: portrait gamma/beta, landscape beta/gamma). */
 function gyroAxes(e){
-  var o=0;try{o=(screen.orientation&&screen.orientation.angle)||window.orientation||0;}catch(_){}
+  var o=0;try{o=(window.sbCssRotated&&window.sbCssRotated())?270:((screen.orientation&&screen.orientation.angle)||window.orientation||0);}catch(_){}
   var g=e.gamma||0,b=e.beta||0,lr,fb;
   if(o===90){lr=b;fb=-g;}
   else if(o===270||o===-90){lr=-b;fb=g;}
@@ -8209,7 +8312,9 @@ function drawDropMap(){
 }
 dc.addEventListener('click',e=>{
   const r=dc.getBoundingClientRect();
-  const mx=(e.clientX-r.left)/r.width*560, my=(e.clientY-r.top)/r.height*560;
+  var mx,my;
+  if(window.sbCssRotated&&window.sbCssRotated()){mx=(e.clientY-r.top)/r.height*560;my=(1-(e.clientX-r.left)/r.width)*560;}
+  else{mx=(e.clientX-r.left)/r.width*560;my=(e.clientY-r.top)/r.height*560;}
   const wx=mx/560*1000-500, wz=my/560*1000-500;
   S.drop={x:clamp(wx,-480,480),z:clamp(wz,-480,480)};
   $('dropInfo').textContent='📍 Drop: '+nearestPoiName(S.drop.x,S.drop.z);
