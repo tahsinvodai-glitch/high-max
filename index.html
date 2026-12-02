@@ -2499,7 +2499,7 @@ if(q.get('taptest')) setTimeout(() => { // debug: raycast the character at scree
 
 /* ================= SETTINGS — FF-style settings screen ================= */
 /* Shared settings store (lobby + match read the same localStorage key). */
-const SETTINGS_DEFAULTS={sens:{general:180,redDot:165,scope2x:145,scope4x:145,sniper:160,freeCam:140},gyro:{mode:'off',sens:100,invertX:false,invertY:false},controls:{joySize:100,fireSize:100,layout:'right',showFps:false},display:{quality:'high',brightness:100},sound:{music:60,sfx:80,muted:false},pickup:{ammo:true,medkit:true,armor:true,weapon:true},vibration:{on:true,strength:70},notif:{zone:true,killfeed:true,events:true,chat:true},account:{name:'',lang:'en'}};
+const SETTINGS_DEFAULTS={sens:{general:180,redDot:165,scope2x:145,scope4x:145,sniper:160,freeCam:140},gyro:{mode:'always',sens:100,invertX:false,invertY:false},controls:{joySize:100,fireSize:100,layout:'right',showFps:false},display:{quality:'high',brightness:100},sound:{music:60,sfx:80,muted:false},pickup:{ammo:true,medkit:true,armor:true,weapon:true},vibration:{on:true,strength:70},notif:{zone:true,killfeed:true,events:true,chat:true},account:{name:'',lang:'en'}};
 const SETTINGS_KEY='shadowbattle_settings';
 function stgMerge(d,s){var o={};for(var k in d){if(d[k]&&typeof d[k]==='object'){o[k]=stgMerge(d[k],(s&&s[k])||{});}else{o[k]=(s&&s[k]!==undefined)?s[k]:d[k];}}return o;}
 var SET=(function(){try{var s=JSON.parse(localStorage.getItem(SETTINGS_KEY)||'null');if(s&&typeof s==='object')return stgMerge(SETTINGS_DEFAULTS,s);}catch(e){}return JSON.parse(JSON.stringify(SETTINGS_DEFAULTS));})();
@@ -2601,7 +2601,7 @@ function gyroSetMode(mode,fromUser){
       if(ok){apply();}
       else{SET.gyro.mode='off';saveSettings();gyroUpdateHud();gyroRefreshStatus();
         try{stgBuildSens();}catch(e){}
-        if(typeof toast==='function')toast('⚠️ Gyroscope permission denied — gyro stays OFF');}
+        if(typeof toast==='function')toast('📱 Gyroscope off — enable it in Settings to tilt');}
     });
   }else apply();
 }
@@ -2612,7 +2612,7 @@ function gyroCycle(){
     gyroEnsurePermission(function(ok){
       gyroRefreshStatus();gyroUpdateHud();
       if(ok&&typeof toast==='function')toast('📱 Gyroscope '+gyroModeLabel()+' — tilt your phone to aim');
-      else if(!ok&&typeof toast==='function')toast('⚠️ Gyroscope permission denied — gyro stays OFF');
+      else if(!ok){SET.gyro.mode='off';saveSettings();gyroUpdateHud();gyroRefreshStatus();if(typeof toast==='function')toast('📱 Gyroscope off — enable it in Settings to tilt');}
     });
     return;
   }
@@ -2661,7 +2661,7 @@ function stgBuildGyro(){
     });
     box.appendChild(ab);
   }
-  var n=stgEl('div','stg-note','OFF = drag to look (as before). SCOPE ONLY = tilt aims only while scoped (2X/4X). ALWAYS ON = tilt always aims. Works on phones with a motion sensor; this site is HTTPS, which the sensor needs.');n.style.marginTop='8px';box.appendChild(n);
+  var n=stgEl('div','stg-note','Tilt aiming is ON by default — no setup needed. OFF = drag to look (as before). SCOPE ONLY = tilt aims only while scoped (2X/4X). Works on phones with a motion sensor; this site is HTTPS, which the sensor needs.');n.style.marginTop='8px';box.appendChild(n);
 }
 
 function stgBuildControls(){
